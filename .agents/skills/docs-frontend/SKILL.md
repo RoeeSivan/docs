@@ -161,6 +161,9 @@ DOCKER_USER=$(id -u):$(id -g) docker compose run --rm --no-deps \
   only renders its children: to test a boundary, mock it with the one of
   `@sentry/react`, which the browser build re-exports (see
   `features/docs/doc-editor/__tests__/DocEditor.spec.tsx`).
+- `useConfig` starts from the config kept in the local storage
+  (`docs_config`), so a test that mocks `config/` gets the config of the
+  previous test first: call `localStorage.clear()` in `beforeEach`.
 - A Vitest test is the default for a component or hook; an E2E test only for a
   user workflow across the backend, and only when asked (see the
   `docs-e2e-test` skill).
