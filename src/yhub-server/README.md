@@ -673,7 +673,14 @@ redis — when something starts a trace around them.
   persistence plugins, the endpoint array),
 - `__tests__/permissions.spec.ts` asks the policy tables the same questions
   yhub's gates ask, through the real `@y/hub/permissions` pipeline (a subpath
-  export, no redis/postgres pulled in).
+  export, no redis/postgres pulled in),
+- `__tests__/dependencies.spec.ts` checks that `@y/y` stays the very copy
+  `@y/hub` resolves.
+
+A new setting is read in `src/config.ts` (a secret through `secret()` of
+`src/env.ts`, which gives it its `*_FILE` variant) and comes with a test in
+`__tests__/config.spec.ts`. The code is written in the Prettier style, with
+single quotes.
 
 Shared fakes live in `__tests__/_helpers.ts`. `yarn typecheck` type-checks
 `src/` and the specs; `yarn lint` runs ESLint. CI does not run the unit suite
@@ -692,7 +699,9 @@ DOCKER_USER=$(id -u):$(id -g) docker compose run --rm --no-deps yhub yarn <cmd> 
 `DOCKER_USER` as the Makefile passes it, or `run` uses uid 1000 and the files
 it writes in the bind-mounted sources (`yarn build`) are not yours. After a
 change to `package.json` or `yarn.lock`, rebuild the image and renew its
-volumes (see "Container image").
+volumes (see "Container image"). The same goes when `node_modules` is
+root-owned (created by the compose bind mount): a host install fails with
+`EACCES`, so run the suite in the container.
 
 ## Container image
 

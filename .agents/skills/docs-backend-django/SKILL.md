@@ -38,8 +38,32 @@ once at the end.
 
 - **The content of a document is not in the database.** It lives in the
   collaboration server (yhub) and is read and written through
-  `core/services/yhub_services.py` (`YHubService`). There is no
-  `Document.content`.
+  `core/services/yhub_services.py` (`YHubService`: `get_ydoc`, `create_ydoc`,
+  `delete_ydoc`, `restore_ydoc`, `reset_ydoc`, `migrate`,
+  `reset_connections`). It is called synchronously by document creation from
+  a file, `duplicate` and `formatted-content`, and from Celery tasks for
+  delete, restore and access changes. `Document.content`, `save_content` and
+  the S3 object versions are gone; `file_key` only survives as a pointer for
+  the migration of legacy documents.
+- **Endpoints**: `documents/{id}/content/` (GET and PATCH),
+  `documents/{id}/versions/` and `documents/{id}/can-edit/` are removed.
+  `documents/{id}/content-updated/` is called by yhub,
+  `documents/{id}/accesses/me/` is new, and
+  `documents/{id}/formatted-content/` reads the content from yhub.
+- **Service-to-service auth**: the backend signs with `JWT_PRIVATE_KEY`
+  (`core/services/jwt_services.py`) and publishes its keys on
+  `/api/v1.0/jwks`; yhub signs with `YHUB_JWT_PRIVATE_KEY` and publishes
+  `/collaboration/jwks/v1`. Dev keys are generated in `data/jwt/` by
+  `make bootstrap`.
+- **Legacy documents**: `./bin/manage migrate_documents` hands the S3 content
+  of existing documents to yhub (resumable, idempotent); `SOFT_MIGRATION=true`
+  on yhub seeds a document on first open. See `UPGRADE.md`.
+- **Search**: full-text indexing with `./bin/manage index`.
+- **Load-test tooling**: `src/backend/loadtest/` is a separate Django
+  application, only installed by the `LoadTest` configuration (a subclass of
+  `Production`); `LOAD_TEST_TOOLS_ENABLED` is pinned to `False` in
+  `Production` and never read from the environment. Anything added for load
+  tests goes there, not in `core`.
 - **Permissions** are computed by `get_abilities(user)` on each model
   (`Document`, accesses, invitations, comments…) and enforced by the classes of
   `core/api/permissions.py` (`DocumentPermission` maps the action to an
@@ -60,6 +84,10 @@ once at the end.
 - **New setting**: read it in `impress/settings.py` and document it in
   `documentation/env.md`. In `post_setup`, change lists and dicts in place, as
   a reassignment is ignored.
+- **Style**: Ruff enforces the line length (88), double quotes and the import
+  order (future, stdlib, django, third-party, `core`, first-party, local).
+  No `print` (T20, CI rejects it). Use specific exceptions, f-strings and
+  type hints such as `list[str]`.
 
 ## Tests
 

@@ -82,6 +82,23 @@ DOCKER_USER=$(id -u):$(id -g) docker compose run --rm --no-deps \
   sync, `useFocusStore`, `useResponsiveStore`).
 - `src/features/service-worker/`: offline support.
 
+## Stack
+
+- **Real-time**: Yjs with the plain `y-websocket` `WebsocketProvider`
+  (`features/docs/doc-management/stores/useProviderStore.tsx`), and an HTTP
+  polling fallback (`@y/yhub-http-fallback`) used while the websocket cannot
+  be opened. Hocuspocus is gone.
+- **Offline**: documents are kept locally (`y-indexeddb`); the service worker
+  caches pages and API answers and replays queued mutations when back online.
+- **Version history**: built from the activity API of yhub, not from the
+  backend.
+- **UI**: `@gouvfr-lasuite/ui-components` and the Cunningham design system,
+  Mantine for BlockNote.
+- **Export**: the BlockNote XL packages (PDF, DOCX, ODT).
+- **Style**: Prettier (single quotes, trailing commas, semicolons, 80
+  columns). Imports in this order: React and Next.js, libraries, internal,
+  types, styles. Interfaces for shapes, strict TypeScript.
+
 ## Conventions
 
 - **Code quality**: DRY, KISS, and the Docs code standard (`AGENTS.md`, and

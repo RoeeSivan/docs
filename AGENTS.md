@@ -26,15 +26,9 @@ Repository: https://github.com/suitenumerique/docs
 
 ### Setup and Services
 
-```bash
-make bootstrap          # Full dev setup (build + migrate + demo + run)
-make build              # Build all Docker containers
-make run                # Start all services
-make stop               # Stop services
-make build-yhub         # Build the collaboration server (yhub) image
-make migrate-yhub       # Create/upgrade the yhub database schema (`yarn init-db`), safe to re-run
-make status             # Check running services
-```
+`make bootstrap` once (build, migrate, demo data, run), then `make run`, `make stop`
+and `make status`. What to rebuild or migrate after a pull or a branch switch:
+`docs-start` skill.
 
 ### Backend (Python/Django)
 
@@ -72,132 +66,68 @@ make frontend-test      # Run frontend tests
 
 ### Collaboration server (yhub, TypeScript)
 
-```bash
-# From src/yhub-server/ (standalone package: its own package.json and yarn.lock,
-# not a workspace of src/frontend):
-yarn test               # Vitest unit tests (@y/hub is mocked, no store needed)
-yarn typecheck          # tsc --noEmit
-yarn lint               # ESLint
-yarn build              # Compile to dist/
-yarn init-db            # Create/upgrade the yhub postgres schema (what `make migrate-yhub` runs)
-```
-
-When the host has no `yarn`, or `node_modules` is root-owned (created by the compose
-bind mount, a host install fails with EACCES), run the suite inside the running dev
-container, from the project root: `docker compose exec yhub yarn test`.
-
-The container starts with `node --import ./dist/sentry.js dist/server.js`: keep the
-`--import` when overriding the command. `src/yhub-server/README.md` is the reference
-for everything this server does (permissions, roles, migration, storage, metrics).
+`src/yhub-server/` is a standalone package (its own `package.json` and `yarn.lock`,
+not a workspace of `src/frontend`): run `yarn test`, `yarn typecheck` and `yarn lint`
+from there, or `docker compose exec yhub yarn test` from the project root when the
+host has no usable yarn. Every environment variable is read in `src/config.ts`: add
+new settings there, with a test in `__tests__/config.spec.ts`.
+`src/yhub-server/README.md` is the reference for everything else (permissions,
+roles, migration, storage, metrics, tests).
 
 ### Without yarn on the host
 
 Yarn and Node on the host are optional, except Node for E2E tests: when
 `command -v yarn` fails, run the same command in the dev image of the package
-(`frontend-development`: apps/impress, `yhub`: src/yhub-server,
-`y-provider-development-converter`: servers/y-provider), with
-`docker compose exec <service> yarn …` when it runs, otherwise
-`DOCKER_USER=$(id -u):$(id -g) docker compose run --rm --no-deps <service> yarn …`.
-Details: `docs-frontend` and `docs-e2e-test` skills, "Tests" in
-`src/yhub-server/README.md`.
+with `docker compose exec <service> yarn …`. Services and details:
+`docs-frontend` and `docs-e2e-test` skills, "Tests" in `src/yhub-server/README.md`.
 
-### Mails
+### Other targets
 
-```bash
-make mails-install      # Install dependencies
-make mails-build        # Convert MJML to HTML + plaintext
-```
-
-### i18n
-
-```bash
-make i18n-generate      # Extract translation strings (backend + frontend)
-make i18n-compile       # Compile translations for all apps
-```
+`make help` lists every target (mails, i18n, Crowdin, Kubernetes…).
 
 ### Dev Service URLs
 
-- Frontend: http://localhost:3000
-- Backend API/Admin: http://localhost:8071
-- Keycloak (auth): http://localhost:8083
-- MinIO (S3): http://localhost:9000
-- Collaboration server (yhub): http://localhost:3002 (websocket on `/collaboration/ws/v1/docs/{docid}`)
-- yhub PostgreSQL: localhost:5433 (its own database, apart from the backend's on 15432)
-- Mailcatcher: http://localhost:1081
+Frontend http://localhost:3000, backend API and admin http://localhost:8071,
+collaboration server (yhub) http://localhost:3002. Keycloak, MinIO, mails,
+databases and logins: `docs-start` skill.
 
 ## Architecture
 
 ### Backend
 
-- **Framework**: Django + DRF, configured via `django-configurations` (`src/backend/impress/settings.py`)
-- **Main app**: `src/backend/core/` (models, API viewsets, services, authentication)
-- **API**: REST on `/api/v1.0/` with nested routes (e.g., `/documents/{id}/accesses/`)
-- **Auth**: OIDC via `mozilla-django-oidc` (Keycloak in dev)
-- **Background tasks**: Celery + Redis
-- **Database**: PostgreSQL 16 with `django-treebeard` for document hierarchy
-- **Storage**: S3-compatible (MinIO in dev) for attachments and media. **The content of a document is not stored by the backend anymore**: it lives in the collaboration server (yhub). `Document.content`, `save_content` and the S3 object versions are gone; `file_key` only survives as a pointer for the migration of legacy documents
-- **Collaboration server client**: `core/services/yhub_services.py` (`YHubService`: `get_ydoc`, `create_ydoc`, `delete_ydoc`, `restore_ydoc`, `reset_ydoc`, `migrate`, `reset_connections`). It is called synchronously by document creation from a file, `duplicate`, `formatted-content`, and from Celery tasks for delete/restore/access changes. Mock it in tests (`CELERY_TASK_ALWAYS_EAGER=True` in the `Test` configuration, so tasks run inline)
-- **Service-to-service auth**: short-lived RS256 JWTs with an `aud` claim, never a shared bearer token. The backend signs with `JWT_PRIVATE_KEY` (`core/services/jwt_services.py`) and publishes its keys on `/api/v1.0/jwks`; yhub signs with `YHUB_JWT_PRIVATE_KEY` and publishes `/collaboration/jwks/v1`. Dev keys are generated in `data/jwt/` by `make bootstrap`
-- **Removed endpoints**: `documents/{id}/content/` (GET and PATCH), `documents/{id}/versions/`, `documents/{id}/can-edit/`. New ones: `documents/{id}/content-updated/` (called by yhub) and `documents/{id}/accesses/me/`. `documents/{id}/formatted-content/` now reads the content from yhub
-- **Legacy documents**: `python manage.py migrate_documents` hands the S3 content of existing documents to yhub (resumable, idempotent); `SOFT_MIGRATION=true` on yhub seeds a document on first open. See `UPGRADE.md`
-- **Search**: Full-text indexing via `manage.py index`
-- **Load-test tooling**: `src/backend/loadtest/` is a separate Django application, only installed by the `LoadTest` configuration (a subclass of `Production`); `LOAD_TEST_TOOLS_ENABLED` is pinned to `False` in `Production` and never read from the environment. Anything added for load tests goes there, not in `core`, and must stay off in `Production`
+- Django + DRF with `django-configurations` (`src/backend/impress/settings.py`); main app `src/backend/core/`; REST on `/api/v1.0/`; OIDC auth (Keycloak in dev); Celery + Redis; PostgreSQL 16 with `django-treebeard` for the document tree; S3 (MinIO in dev) for attachments and media
+- **The content of a document is not stored by the backend**: it lives in the collaboration server (yhub), reached through `core/services/yhub_services.py` (`YHubService`). Mock it in tests
+- **Service-to-service auth**: short-lived RS256 JWTs with an `aud` claim, never a shared bearer token ("Service-to-service trust" in `documentation/architecture.md`)
+- **Load-test tooling** goes in `src/backend/loadtest/`, never in `core`, and must stay off in `Production`
+- Endpoints, yhub client, keys, legacy documents: `docs-backend-django` skill. The whole picture: `documentation/architecture.md`
 
 ### Frontend
 
-- **Editor**: BlockNote.js (Tiptap-based block editor; check the version pinned in `package.json`, its API changes between minor versions)
-- **Real-time**: Yjs with the plain `y-websocket` `WebsocketProvider` (`features/docs/doc-management/stores/useProviderStore.tsx`), and an HTTP polling fallback (`@y/yhub-http-fallback`) used while the websocket cannot be opened. Hocuspocus is gone
-- **Offline**: documents are kept locally (`y-indexeddb`) and a service worker (`features/service-worker/`) caches pages and API answers and replays queued mutations when back online
-- **Version history**: built from the activity API of yhub, not from the backend
-- **State**: Zustand (broadcast store for cross-tab sync), TanStack React Query for server state
-- **UI**: `@gouvfr-lasuite/ui-components` + Cunningham design system, Mantine for BlockNote
-- **Export**: BlockNote XL packages (PDF, DOCX, ODT)
-- **i18n**: i18next with Crowdin for community translations
+- Next.js (pages router, static export) with the BlockNote editor, Yjs for real-time and offline, Zustand and TanStack Query for state, Cunningham for the UI, i18next for the strings
+- **The content of a document is a Yjs document synchronized with yhub**, never a field written through the REST API. Hocuspocus is gone
+- Stack details, conventions and pitfalls: `docs-frontend` skill
 
 ### Collaboration Flow
 
-Clients connect via WebSocket to the collaboration server (`src/yhub-server`, built on `@y/hub`), authenticated by their Django session cookie.
-
-- On every connection (and permission recheck, REST call, fallback poll) yhub asks the backend who the caller is and what they may do: `GET /users/me/`, `GET /documents/{id}/abilities/`, and `GET /documents/{id}/accesses/me/` for the history. The backend stays the source of truth for access rights
-- Updates travel between replicas through Redis/Valkey streams, so yhub replicas are stateless and need no sticky sessions. A worker (`YHUB_ROLE=all|server|worker`) compacts the stream into yhub's own PostgreSQL database (optionally S3 for the blobs)
-- After a compaction that found new content, yhub calls `POST /documents/{id}/content-updated/` so that the backend updates `updated_at` and the search index
-- The backend reads and writes content through the REST routes of yhub with an admin JWT (see `YHubService`)
+Clients connect via WebSocket to the collaboration server (`src/yhub-server`, built on `@y/hub`), authenticated by their Django session cookie. yhub asks the backend what the caller may do on every connection: **the backend stays the source of truth for access rights**. yhub replicas are stateless (Redis/Valkey streams, no sticky sessions). The full flow: "Collaboration" in `documentation/architecture.md`.
 
 ## Observability
 
-- **Metrics**: opt-in Prometheus endpoints on the backend and yhub, guarded by a required `PROMETHEUS_API_KEY` (`documentation/metrics.md`, "Metrics" in `src/yhub-server/README.md`). Never put a document id, a user id or a path in a metric label
-- **Sentry**: backend (`SENTRY_DSN`), y-provider and yhub (`src/yhub-server/src/sentry.ts`)
-- **Profiling**: django-silk, opt-in with `SILK_ENABLED` (`documentation/profiling.md`)
+Metrics (`documentation/metrics.md`), Sentry and profiling (`documentation/profiling.md`) are opt-in. Never put a document id, a user id or a path in a metric label.
 
 ## Code Style Guidelines
 
 ### Python (Backend)
-- **Formatter**: Ruff (line-length: 88)
-- **Linter**: Ruff + Pylint (pylint runs only on files changed from `origin/main`)
-- Imports (Ruff enforced): future, stdlib, django, third-party, impress (`core`), first-party, local
-- Naming: PascalCase classes, snake_case functions/variables, UPPER_SNAKE_CASE constants
-- **Print statements are forbidden** (T20 rule) - CI will reject them in backend code
-- Use `@transaction.atomic`, `select_related`/`prefetch_related`, type hints `list[str]`
-- Run migrations after model changes
-- In `settings.py`, `post_setup` runs after django-configurations has handed the settings to Django: change lists and dicts **in place** there (`append`, `insert`, item assignment), a reassignment is silently ignored
-- Use specific exceptions, no unused imports, double quotes, f-strings
-- **Tests**: Prefer the `settings` fixture from `pytest-django` over `django.test.override_settings`
+- Ruff formats and lints (line length 88, import order, double quotes), then Pylint: run `make lint` instead of formatting by hand
+- **Print statements are forbidden** (T20 rule): CI rejects them in backend code
+- Pitfalls (`post_setup`, the `settings` fixture, queries, migrations): `docs-backend-django` skill
 
 ### TypeScript/React (Frontend)
-- **Formatter**: Prettier (single quotes, trailing commas, semicolons, 80 char width)
-- **Linter**: ESLint 9 with custom `eslint-plugin-docs`
-- **Style**: Stylelint for CSS
-- Imports: React & Next.js, libraries, internal, types, styles
-- Naming: PascalCase components/types, camelCase functions, `use*` hooks, UPPER_SNAKE_CASE constants
-- Strict mode, interfaces for shapes, Zustand for state, React Query for data
-
-### TypeScript (yhub-server)
-- Every environment variable is read, validated and refused at import time in `src/config.ts` (secrets through `secret()` in `src/env.ts`, which supports `NAME_FILE`): add new settings there, with a test in `__tests__/config.spec.ts`
-- Prettier style with single quotes; tests are Vitest and mock `@y/hub`
-- `@y/y` must stay the very copy `@y/hub` resolves (`__tests__/dependencies.spec.ts`)
+- Prettier, ESLint 9 (with the custom `eslint-plugin-docs`) and Stylelint decide the style: run `yarn lint` and `yarn prettier` instead of formatting by hand
+- Conventions (server state, rights, i18n, styles): `docs-frontend` skill
 
 ### Helm
-- Never commit secrets; document every value with an `@param` annotation and regenerate the chart README (`src/helm/impress/README.md`)
+- Never commit secrets; the rest is in "Guidelines" of `src/helm/README.md`
 
 ### GitHub Actions
 - Third-party actions (not `actions/*` nor `suitenumerique/*`): only the references listed by `gh api repos/suitenumerique/docs/actions/permissions/selected-actions` may be used (exact tag or SHA; the call needs admin read access to the repository, otherwise ask a maintainer): any other one fails the workflow at startup, so check it before pinning or bumping an action
@@ -229,17 +159,9 @@ on the host, see the `docs-frontend` skill)
 
 ## General Practices
 
-- Use DRF for REST APIs with proper serializers
-- Implement proper error handling with try/except blocks
-- Use Django settings for configuration
 - Internationalize user-facing strings with `_()` (backend) or i18next `t()` (frontend, always with a `description` for the translator); never edit `translations.json`, it is pulled from Crowdin
-- Cache expensive operations, use database indexes
-- Write docstrings for classes and complex functions
-- Keep the comments in the code you add short and concise: explain the why, not the what
-
-## Environment Configuration
-
-Config files in `env.d/development/`: `common`, `postgresql`, `kc_postgresql`, `crowdin`, `yhub`, `yhub-postgres`. The collaboration server reads its own two files and none of the backend's. Create `.local` overrides (gitignored) for custom settings.
+- Write docstrings for classes and complex functions; keep the comments you add short: explain the why, not the what
+- Backend: DRF serializers for the API, Django settings for configuration, specific exceptions
 
 ## Working efficiently
 
@@ -255,28 +177,22 @@ While on a task, if you come across something **unrelated to it** that clearly d
 
 ## Knowledge feedback
 
-At the end of a meaningful task, consider whether you verified something repository-specific that would have saved real time or prevented a mistake had you known it at the start: a required service, a command that looks right but is not, a test-suite limitation, a helper to prefer, an invariant, a recurring failure and how to diagnose it.
+At the end of a meaningful task, record a repository-specific fact only if all of these hold:
 
-Record it only if all of these hold:
-
-- it is verified, not a guess;
+- you verified it, and it would have saved real time or prevented a mistake (a required service, a command that looks right but is not, a test-suite limitation, a helper to prefer, an invariant, a recurring failure);
 - it is not already findable in this file, a Skill, a README, the Makefile, a package script or the nearby code;
-- a competent developer or agent doing a similar task six months from now would be materially helped by it.
+- it would still help someone doing a similar task six months from now.
 
-Never record facts about the current issue, temporary bugs, line numbers, branch names, one-off decisions or generic programming advice. Do not update agent documentation just to summarize the task.
+Never record facts about the current issue, temporary bugs, line numbers, branch names, one-off decisions or generic advice, and never just to summarize the task.
 
-Put it in the narrowest place that fits:
+Put it in the narrowest place that fits, in a line or two, amending an existing line rather than adding one:
 
-- **This file**: repository-wide rules and conventions that most tasks need, whatever the agent
-- **An existing Skill** for the workflow it belongs to (backend, frontend, E2E tests, review, running the stack…), when your agent setup has one. Skills are versioned in `.agents/skills/<name>/SKILL.md`, the one place to edit them: `.claude/` is gitignored and `make skills` regenerates `.claude/skills/` from it, so an edit there is lost and will not show in `git diff`. The same goes for the `local-*` skills, which only exist in `.claude/skills/`: name them in your report
-- **The subsystem's own documentation** (e.g. `src/yhub-server/README.md`, `documentation/`) when it is useful to humans too
-- **A new Skill** only for a substantial, repeatable workflow with no natural home, never for a single tip
+- **This file**: repository-wide rules most tasks need. It is loaded into every session, so what serves one area goes to that area's Skill or README, and what went stale or is derivable from the code is removed
+- **An existing Skill**, in `.agents/skills/<name>/SKILL.md`, the one place to edit them: `.claude/` is gitignored and `make skills` regenerates `.claude/skills/` from it. The `local-*` skills only exist in `.claude/skills/`: name them in your report. Two Skills with a similar `description` must be merged
+- **The subsystem's own documentation** (`src/yhub-server/README.md`, `documentation/`) when it is useful to humans too
+- **A new Skill** only for a substantial, repeatable workflow with no natural home
 
-A repository fact belongs in the repository, where every agent and developer gets it, not in a personal agent memory; keep personal memory for the user's own preferences.
-
-Prefer amending an existing line or section to adding a new one, and keep it to a line or two. Give the reason when it is not obvious. An instruction you found to be wrong is worth fixing or removing too. When in doubt, do not edit: mention it in your report instead. A human reviews the change like any code.
-
-This file is loaded into every session, so each line costs tokens on every task. Before adding a line here, check whether it only serves one area; if so, it belongs in that area's Skill or README. Remove what has gone stale or become derivable from the code. Two Skills that trigger on the same request (a similar `description`) must be merged.
+A repository fact belongs in the repository, not in a personal agent memory. An instruction you found wrong is worth fixing too. When in doubt, do not edit: mention it in your report. A human reviews the change like any code.
 
 Close your report with one short line, and skip it for trivial tasks:
 

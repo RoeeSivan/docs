@@ -141,6 +141,18 @@ say "Nothing to do". Then give the user a short summary:
 - the notes from the check (local frontend, duplicated keys, drifted
   `node_modules`).
 
+## Reference
+
+- **Ports**: the yhub websocket is on
+  `/collaboration/ws/v1/docs/{docid}` of http://localhost:3002; the S3 API of
+  MinIO on http://localhost:9000 (9001 is its console); the backend
+  PostgreSQL on `localhost:15432`; the yhub PostgreSQL, a separate database,
+  on `localhost:5433`.
+- **Environment**: the files of `env.d/development/` are `common`,
+  `postgresql`, `kc_postgresql`, `crowdin`, `yhub` and `yhub-postgres`. The
+  collaboration server reads its own two and none of the backend's. Put
+  custom settings in the `.local` overrides (gitignored).
+
 ## Troubleshooting
 
 - **A service keeps restarting**: `docker compose logs --tail 80 <service>`.
